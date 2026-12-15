@@ -1,0 +1,47 @@
+name: CI (build+test)
+
+# Build only. No deploy, no production secrets, no GHCR/image push.
+# The existing deploy.yml is untouched: it still SSHes to the VPS and
+# builds there on push to main. This workflow only proves a branch/PR
+# builds, so lane work does not need a VPS clone-build.
+# Rule: if this workflow is green for the exact head SHA, do NOT rerun
+# the same build on the VPS. Exceptions: environment-specific checks
+# (real DB, PM2 runtime) or a failure that only reproduces on the VPS.
+# Dummy env values below are CI-only and grant nothing.
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      DATABASE_URL: "file:./ci.db"
+      NEXTAUTH_SECRET: "ci-dummy-secret-not-for-production"
+      NEXTAUTH_URL: "http://localhost:3000"
+      ADMIN_USERNAME: "ci"
+      ADMIN_PASSWORD: "ci-dummy-password"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install (lockfile)
+        run: npm ci
+      - name: Prisma generate
+        run: npx prisma generate
+      - name: Build
+        run: npm run build
